@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>فهرس مكتبات Karas (.kg)</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f1115;
+      color: #f2f4f8;
+    }
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 1.6rem;
+    }
+    .box {
+      background: #171a21;
+      border: 1px solid #262b36;
+      border-radius: 10px;
+      padding: 18px;
+      margin-bottom: 20px;
+    }
+    label {
+      display: block;
+      margin-bottom: 6px;
+      font-weight: 600;
+    }
+    input, textarea {
+      width: 100%;
+      box-sizing: border-box;
+      background: #0f1115;
+      color: #f2f4f8;
+      border: 1px solid #2d3340;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 14px;
+      font-family: inherit;
+    }
+    textarea {
+      min-height: 150px;
+      direction: ltr;
+      text-align: left;
+      font-family: monospace;
+    }
+    button {
+      background: #00b8d9;
+      color: #081014;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 18px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover {
+      opacity: 0.9;
+    }
+    .pkg-card {
+      border: 1px solid #262b36;
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      background: #12151b;
+    }
+    code {
+      background: #0b0d10;
+      padding: 2px 6px;
+      border-radius: 5px;
+      direction: ltr;
+      display: inline-block;
+    }
+    .msg {
+      margin-top: 10px;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>مكتبات Karas (.kg)</h1>
+    <p>الفهرس يبدأ فارغاً. أي مكتبة تُنشر هنا تصبح متاحة فوراً عبر <code>karas install &lt;name&gt;</code>.</p>
+
+    <div class="box">
+      <h2>نشر مكتبة جديدة (.kg)</h2>
+      <form id="publishForm">
+        <label for="pkgName">اسم المكتبة (حروف إنجليزية وأرقام و _ أو -)</label>
+        <input id="pkgName" name="name" placeholder="مثال: waves" required />
+
+        <label for="pkgDesc">وصف مختصر للمشكلة التي تحلها</label>
+        <input id="pkgDesc" name="description" placeholder="مثال: دوال موجة إضافية للرسم" required />
+
+        <label for="pkgCode">كود المكتبة بلغة Karas</label>
+        <textarea id="pkgCode" name="code" placeholder="def wave_shift(x, s):&#10;    return sin(x + s)" required></textarea>
+
+        <button type="submit">نشر المكتبة</button>
+        <div id="statusMsg" class="msg"></div>
+      </form>
+    </div>
+
+    <div class="box">
+      <h2>الفهرس الحالي (<code>/index.json</code>)</h2>
+      <div id="pkgList">جاري التحميل...</div>
+    </div>
+  </div>
+
+  <script>
+    async function loadIndex() {
+      const listEl = document.getElementById("pkgList");
+      try {
+        const res = await fetch("/index.json", { cache: "no-store" });
+        const data = await res.json();
+        const pkgs = data.packages || {};
+        const names = Object.keys(pkgs);
+
+        if (names.length === 0) {
+          listEl.innerHTML = "<p>الفهرس فارغ حالياً — لا توجد مكتبات منشورة بعد.</p>";
+          return;
+        }
+
+        listEl.innerHTML = names.map(name => {
+          const item = pkgs[name];
+          return `
+            <div class="pkg-card">
+              <strong>${name}</strong> — ${item.description || ""}<br/>
+              أمر التثبيت: <code>karas install ${name}</code><br/>
+              الرابط: <code>${item.url}</code>
+            </div>
+          `;
+        }).join("");
+      } catch (e) {
+        listEl.innerHTML = "<p>تعذر تحميل الفهرس.</p>";
+      }
+    }
+
+    document.getElementById("publishForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msgEl = document.getElementById("statusMsg");
+      const payload = {
+        name: document.getElementById("pkgName").value.trim(),
+        description: document.getElementById("pkgDesc").value.trim(),
+        code: document.getElementById("pkgCode").value
+      };
+
+      msgEl.textContent = "جاري النشر...";
+      try {
+        const res = await fetch("/api/publish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const result = await res.json();
+        if (result.ok) {
+          msgEl.textContent = `تم النشر بنجاح! التثبيت عبر: ${result.install_command}`;
+          e.target.reset();
+          loadIndex();
+        } else {
+          msgEl.textContent = `خطأ: ${result.error}`;
+        }
+      } catch (err) {
+        msgEl.textContent = "حدث خطأ أثناء الاتصال بالسيرفر.";
+      }
+    });
+
+    loadIndex();
+  </script>
+</body>
+</html>
