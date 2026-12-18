@@ -22,22 +22,19 @@ jobs:
   sync-index:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Ensure ref exists or fallback to main
+      - name: Checkout repository (with fallback)
         shell: bash
         run: |
           set -e
-          TARGET_SHA="${{ github.sha }}"
+          git init
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
           git fetch --no-tags --prune origin "+refs/heads/*:refs/remotes/origin/*"
 
+          TARGET_SHA="${{ github.sha }}"
           if git cat-file -e "${TARGET_SHA}^{commit}" 2>/dev/null; then
             git checkout --detach "${TARGET_SHA}"
           else
-            echo "Warning: ref/commit ${TARGET_SHA} not found on remote; falling back to origin/main."
+            echo "Warning: commit ${TARGET_SHA} not found on remote; falling back to origin/main."
             git checkout -B main "origin/main"
           fi
 
