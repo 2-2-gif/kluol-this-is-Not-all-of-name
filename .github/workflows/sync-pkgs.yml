@@ -22,25 +22,41 @@ jobs:
   sync-index:
     runs-on: ubuntu-latest
     steps:
-            - name: Checkout repository (with fallback)
+                  - name: Checkout repository (find ref or create main remote)
         shell: bash
         run: |
           set -e
-          git init -b main --object-format=sha256 || git init -b main
-          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
-          git fetch --no-tags --prune origin "+refs/heads/*:refs/remotes/origin/*"
-
+          REMOTE_URL="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
           TARGET_SHA="${{ github.sha }}"
-          if git cat-file -e "${TARGET_SHA}^{commit}" 2>/dev/null; then
-            git checkout --detach "${TARGET_SHA}"
+
+          git init -b main --object-format=sha256 || git init -b main
+
+          if git remote get-url origin >/dev/null 2>&1; then
+            git remote set-url origin "$REMOTE_URL"
           else
-            echo "Warning: commit ${TARGET_SHA} not found on remote; falling back to origin/main."
-            DEFAULT_REF="origin/main"
-            if ! git rev-parse --verify "$DEFAULT_REF" >/dev/null 2>&1; then
-              DEFAULT_REF="$(git for-each-ref --format='%(refname:short)' refs/remotes/origin | head -n 1)"
-            fi
-            git checkout -B main "$DEFAULT_REF"
+            git remote add origin "$REMOTE_URL"
           fi
+
+          if git fetch --no-tags --prune origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null; then
+            if git cat-file -e "${TARGET_SHA}^{commit}" 2>/dev/null; then
+              git checkout --detach "${TARGET_SHA}"
+            else
+              echo "Ref ${TARGET_SHA} not found; checking out origin/main."
+              git checkout -B main "origin/main"
+            fi
+          else
+            echo "Remote ref main not found; resetting origin remote on branch main."
+            git remote remove origin || true
+            git remote add origin "$REMOTE_URL"
+            git fetch --no-tags --prune origin "+refs/heads/*:refs/remotes/origin/*" || true
+            if git show-ref --verify --quiet refs/remotes/origin/main; then
+              git checkout -B main "origin/main"
+            else
+              git checkout -B main
+              git commit --allow-empty -m "chore(kluol): initialize main branch"
+            fi
+          fi
+
 
       - name: Set up Python
         uses: actions/setup-python@v5
