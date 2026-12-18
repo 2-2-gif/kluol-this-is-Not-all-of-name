@@ -1,108 +1,64 @@
-import argparse
+from __future__ import annotations
+
 import hashlib
 import json
-import time
 from pathlib import Path
-
-PKGS_DIR = Path("pkgs")
-INDEX_FILE = Path("index.json")
-POLL_INTERVAL = 1.0
+from typing import Any
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(8192), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def calc_sha512(file_path: Path) -> str:
+    digest = hashlib.sha512()
+    with file_path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
-def load_index() -> dict:
-    if INDEX_FILE.exists():
-        try:
-            with INDEX_FILE.open("r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, dict) and isinstance(data.get("packages"), dict):
-                    return data
-        except Exception:
-            pass
-    return {"packages": {}}
+def build_index(
+    pkgs_dir: Path,
+    output_path: Path,
+    karas_version: str = "1.1.8",
+    base_url: str = "",
+) -> dict[str, Any]:
+    packages: dict[str, dict[str, Any]] = {}
 
-
-def save_index(data: dict) -> None:
-    tmp_file = INDEX_FILE.with_suffix(".json.tmp")
-    with tmp_file.open("w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    tmp_file.replace(INDEX_FILE)
-
-
-def sync_packages(wait_for_write: bool = True) -> bool:
-    PKGS_DIR.mkdir(parents=True, exist_ok=True)
-    index_data = load_index()
-    packages = index_data["packages"]
-    changed = False
-
-    current_files = {}
-    for file_path in sorted(PKGS_DIR.glob("*.kg")):
-        if not file_path.is_file():
+    for archive in sorted(pkgs_dir.glob("*")):
+        if not archive.is_file() or archive.name == "index.json":
+            continue
+        if not archive.name.endswith((".tar.gz", ".tgz", ".zip", ".kluol")):
             continue
 
-        if wait_for_write:
-            size = file_path.stat().st_size
-            time.sleep(0.15)
-            if file_path.stat().st_size != size:
-                continue
+        name = archive.name.split("-", 1)[0]
+        sha512_hex = calc_sha512(archive)
+        url = f"{base_url.rstrip('/')}/{archive.name}" if base_url else archive.name
 
-        file_hash = sha256_file(file_path)
-        pkg_name = file_path.stem
-        rel_path = f"{PKGS_DIR.as_posix()}/{file_path.name}"
+        packages[name] = {
+            "name": name,
+            "file": archive.name,
+            "url": url,
+            "size": archive.stat().st_size,
+            "sha512": sha512_hex,
+        }
 
-        existing = packages.get(pkg_name)
-        if not existing or existing.get("sha256") != file_hash or existing.get("file") != rel_path:
-            packages[pkg_name] = {
-                "name": pkg_name,
-                "file": rel_path,
-                "size": file_path.stat().st_size,
-                "sha256": file_hash,
-                "updated_at": int(time.time()),
-            }
-            changed = True
-            print(f"[+] تم تجهيز الحزمة: {pkg_name} ({rel_path})")
+    payload: dict[str, Any] = {
+        "schema": "kluol-index-v1",
+        "karas_version": karas_version,
+        "hash_algorithm": "sha512",
+        "packages": packages,
+    }
 
-        current_files[pkg_name] = True
-
-    for pkg_name in list(packages.keys()):
-        if pkg_name not in current_files:
-            del packages[pkg_name]
-            changed = True
-            print(f"[-] تم حذف الحزمة من الفهرس: {pkg_name}")
-
-    if changed:
-        save_index(index_data)
-        print("[✓] تم تحديث index.json بنجاح.")
-    else:
-        print("[i] لا توجد تغييرات جديدة في الحزم.")
-
-    return changed
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="مزامنة ملفات .kg مع index.json")
-    parser.add_argument("--once", action="store_true", help="تشغيل المزامنة مرة واحدة والخروج")
-    args = parser.parse_args()
-
-    if args.once:
-        sync_packages(wait_for_write=False)
-        return
-
-    print(f"يراقب الآن المجلد: {PKGS_DIR.resolve()} ... (اضغط Ctrl+C للإيقاف)")
-    while True:
-        try:
-            sync_packages(wait_for_write=True)
-        except Exception as e:
-            print(f"[!] خطأ أثناء المراقبة: {e}")
-        time.sleep(POLL_INTERVAL)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return payload
 
 
 if __name__ == "__main__":
-    main()
+    root = Path(__file__).resolve().parent
+    build_index(
+        pkgs_dir=root / "pkgs",
+        output_path=root / "index.json",
+        karas_version="1.1.8",
+    )
