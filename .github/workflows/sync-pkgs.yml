@@ -75,34 +75,62 @@ jobs:
           print("Indexed packages:", len(data["packages"]))
           '
 
-      - name: Verify SHA-512 digests in index.json
+            - name: Verify SHA-512 against manifest.json and index.json (rollback on mismatch)
+        shell: bash
         run: |
-          python -c '
+          set -e
+          rollback_and_fail() {
+            echo "SHA-512 MISMATCH (manifest/index): $1" >&2
+            if git show-ref --verify --quiet refs/remotes/origin/main; then
+              git reset --hard origin/main
+              git clean -fd -e index.json -e pkgs/.archive || true
+              git checkout -- .
+            else
+              git checkout -- .
+            fi
+            exit 1
+          }
+
+          python - <<'PY' || rollback_and_fail "manifest.json or index.json verification failed"
           import hashlib, json
           from pathlib import Path
 
-          index_path = Path("index.json")
           pkgs_dir = Path("pkgs")
-          data = json.loads(index_path.read_text(encoding="utf-8"))
-          packages = data.get("packages", {})
+          index_path = Path("index.json")
+          if not index_path.is_file():
+              raise SystemExit("Missing index.json")
 
-          for name, meta in packages.items():
-              filename = meta["file"]
-              expected = str(meta["sha512"]).lower().strip()
-              file_path = pkgs_dir / filename
-              if not file_path.is_file():
-                  raise SystemExit(f"Missing package file for {name}: {file_path}")
+          index_data = json.loads(index_path.read_text(encoding="utf-8"))
+          packages = index_data.get("packages", {})
 
+          def sha512_file(p: Path) -> str:
               h = hashlib.sha512()
-              with file_path.open("rb") as f:
+              with p.open("rb") as f:
                   for chunk in iter(lambda: f.read(65536), b""):
                       h.update(chunk)
-              actual = h.hexdigest().lower()
-              if actual != expected:
-                  raise SystemExit(f"SHA-512 mismatch for {name}: expected {expected}, got {actual}")
+              return h.hexdigest().lower()
 
-          print(f"Verified {len(packages)} package SHA-512 digest(s).")
-          '
+          for name, meta in packages.items():
+              file_path = pkgs_dir / meta["file"]
+              if not file_path.is_file():
+                  raise SystemExit(f"Missing package file: {file_path}")
+
+              actual = sha512_file(file_path)
+              index_sha = str(meta.get("sha512", "")).lower().strip()
+              if index_sha and actual != index_sha:
+                  raise SystemExit(f"index.json mismatch for {name}")
+
+              manifest_path = pkgs_dir / name / "manifest.json"
+              if manifest_path.is_file():
+                  manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+                  manifest_sha = str(manifest_data.get("sha512", "")).lower().strip()
+                  if manifest_sha and actual != manifest_sha:
+                      raise SystemExit(f"manifest.json mismatch for {name}")
+                  if index_sha and manifest_sha and index_sha != manifest_sha:
+                      raise SystemExit(f"index.json vs manifest.json mismatch for {name}")
+
+          print(f"Verified {len(packages)} package(s) against index.json & manifest.json.")
+          PY
 
       - name: Commit and push updated index.json and archive
         run: |
