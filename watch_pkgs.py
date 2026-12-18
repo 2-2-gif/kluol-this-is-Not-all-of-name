@@ -1,8 +1,13 @@
 import hashlib
 import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+
+DEFAULT_REPO = "2-2-gif/kluol-this-is-Not-all-of-name"
+DEFAULT_KARAS_VERSION = "1.1.8"
+ARCHIVE_DIR_NAME = ".archive"
 
 
 def sha512_file(path: Path) -> str:
@@ -10,7 +15,7 @@ def sha512_file(path: Path) -> str:
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
-    return h.hexdigest()
+    return h.hexdigest().lower()
 
 
 def parse_manifest_header(content: str) -> dict:
@@ -37,6 +42,54 @@ def _load_existing_packages(output_path: Path) -> dict:
         return {}
 
 
+def _sync_manifest_sha512(
+    manifest_path: Path,
+    digest: str,
+    version: str | None = None,
+    description: str | None = None,
+    entry: str | None = None,
+    create_if_missing: bool = False,
+) -> dict:
+    """يقرأ manifest.json إن وجد (أو ينشئه للحزم المجلدية)، ويحدّث sha512 والبيانات الناقصة."""
+    data = {}
+    if manifest_path.is_file():
+        try:
+            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except Exception:
+            data = {}
+
+    if not manifest_path.is_file() and not create_if_missing:
+        return data
+
+    changed = False
+    if digest and data.get("sha512") != digest:
+        data["sha512"] = digest
+        changed = True
+
+    if version and not data.get("version"):
+        data["version"] = version
+        changed = True
+
+    if description and not data.get("description"):
+        data["description"] = description
+        changed = True
+
+    if entry and not data.get("entry"):
+        data["entry"] = entry
+        changed = True
+
+    if changed or (create_if_missing and not manifest_path.exists()):
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    return data
+
+
 def _archive_package_copy(
     pkgs_dir: Path,
     pkg_name: str,
@@ -44,24 +97,25 @@ def _archive_package_copy(
     digest: str,
     source_file: Path,
     base_url: str,
-    archive_dir_name: str = ".archive",
+    max_history: int | None = None,
 ) -> dict | None:
     """ينسخ نسخة مؤرشفة حسب (version + sha512) ويرجع بياناتها للسجل."""
     if not source_file.is_file() or not digest:
         return None
 
-    safe_ver = re.sub(r"[^A-Za-z0-9._-]+", "_", version.strip() or "0.1.0")
+    safe_ver = re.sub(r"[^A-Za-z0-9._-]+", "_", (version or "0.1.0").strip() or "0.1.0")
     short_hash = digest[:12]
-    archive_dir = pkgs_dir / archive_dir_name / pkg_name
+    archive_dir = pkgs_dir / ARCHIVE_DIR_NAME / pkg_name
     archive_dir.mkdir(parents=True, exist_ok=True)
 
-    archived_name = f"{safe_ver}_{short_hash}{source_file.suffix or '.kg'}"
+    suffix = source_file.suffix or ".kg"
+    archived_name = f"{safe_ver}_{short_hash}{suffix}"
     archived_path = archive_dir / archived_name
 
     if not archived_path.exists():
         archived_path.write_bytes(source_file.read_bytes())
 
-    rel_file = f"{archive_dir_name}/{pkg_name}/{archived_name}"
+    rel_file = f"{ARCHIVE_DIR_NAME}/{pkg_name}/{archived_name}"
     url = f"{base_url.rstrip('/')}/{rel_file}" if base_url else f"pkgs/{rel_file}"
 
     return {
@@ -73,113 +127,214 @@ def _archive_package_copy(
     }
 
 
+def _merge_history(
+    existing_history: list,
+    entries: list[dict | None],
+    max_history: int | None = None,
+) -> list[dict]:
+    history = [h for h in existing_history if isinstance(h, dict) and h.get("sha512")]
+    seen = {str(h["sha512"]).lower() for h in history}
+
+    for entry in entries:
+        if not entry:
+            continue
+        digest = str(entry.get("sha512", "")).lower()
+        if digest and digest not in seen:
+            history.append(entry)
+            seen.add(digest)
+
+    if max_history is not None and max_history > 0 and len(history) > max_history:
+        history = history[-max_history:]
+    return history
+
+
 def build_index(
     pkgs_dir: Path,
     output_path: Path,
-    karas_version: str = "1.1.8",
+    karas_version: str = DEFAULT_KARAS_VERSION,
     base_url: str = "",
+    max_history: int | None = None,
 ) -> dict:
     pkgs_dir.mkdir(parents=True, exist_ok=True)
     old_packages = _load_existing_packages(output_path)
     packages = {}
 
+    # 1) الحزم الفردية: pkgs/<name>.kg
     for pkg_path in sorted(pkgs_dir.glob("*.kg")):
         name = pkg_path.stem
         content = pkg_path.read_text(encoding="utf-8", errors="replace")
         header_meta = parse_manifest_header(content)
 
-        manifest_path = pkgs_dir / name / "manifest.json"
-        manifest_meta = {}
-        if manifest_path.is_file():
-            manifest_meta = json.loads(manifest_path.read_text(encoding="utf-8"))
-
-        version = manifest_meta.get("version") or header_meta.get("version") or "0.1.0"
         digest = sha512_file(pkg_path)
+        manifest_path = pkgs_dir / name / "manifest.json"
+        existing_manifest = {}
+        if manifest_path.is_file():
+            try:
+                existing_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except Exception:
+                existing_manifest = {}
+
+        version = (
+            existing_manifest.get("version")
+            or header_meta.get("version")
+            or "0.1.0"
+        )
+        description = (
+            existing_manifest.get("description")
+            or header_meta.get("description")
+            or ""
+        )
+
+        # لو في manifest.json موجود مسبقاً لهذه الحزمة، حدّث sha512 فيه
+        if manifest_path.is_file():
+            _sync_manifest_sha512(
+                manifest_path=manifest_path,
+                digest=digest,
+                version=version,
+                description=description,
+                entry=pkg_path.name,
+                create_if_missing=False,
+            )
+
         url = f"{base_url.rstrip('/')}/{pkg_path.name}" if base_url else f"pkgs/{pkg_path.name}"
 
         old_pkg = old_packages.get(name, {})
-        history = list(old_pkg.get("history") or [])
-
-        # لو في نسخة قديمة بهـاش مختلف، أرشِفها قبل التجاوز
         old_digest = str(old_pkg.get("sha512") or "").lower()
         old_version = str(old_pkg.get("version") or "0.1.0")
         old_file = pkgs_dir / str(old_pkg.get("file") or pkg_path.name)
+
+        new_entries = []
         if old_digest and old_digest != digest:
             arch_source = old_file if old_file.is_file() else pkg_path
-            old_entry = _archive_package_copy(
+            new_entries.append(
+                _archive_package_copy(
+                    pkgs_dir=pkgs_dir,
+                    pkg_name=name,
+                    version=old_version,
+                    digest=old_digest,
+                    source_file=arch_source,
+                    base_url=base_url,
+                )
+            )
+
+        new_entries.append(
+            _archive_package_copy(
                 pkgs_dir=pkgs_dir,
                 pkg_name=name,
-                version=old_version,
-                digest=old_digest,
-                source_file=arch_source,
+                version=version,
+                digest=digest,
+                source_file=pkg_path,
                 base_url=base_url,
             )
-            if old_entry and not any(h.get("sha512") == old_digest for h in history):
-                history.append(old_entry)
-
-        # تأكد إن النسخة الحالية نفسها متأرشفة في السجل كمرجع ثابت
-        current_entry = _archive_package_copy(
-            pkgs_dir=pkgs_dir,
-            pkg_name=name,
-            version=version,
-            digest=digest,
-            source_file=pkg_path,
-            base_url=base_url,
         )
-        if current_entry and not any(h.get("sha512") == digest for h in history):
-            history.append(current_entry)
+
+        history = _merge_history(old_pkg.get("history") or [], new_entries, max_history=max_history)
 
         packages[name] = {
             "name": name,
             "file": pkg_path.name,
             "version": version,
-            "description": manifest_meta.get("description") or header_meta.get("description") or "",
+            "description": description,
             "sha512": digest,
             "size_bytes": pkg_path.stat().st_size,
             "url": url,
             "history": history,
         }
 
-    # فحص أي حزم مجلدية داخل pkgs/<name>/manifest.json
+    # 2) الحزم المجلدية: pkgs/<name>/manifest.json
     for sub in sorted(pkgs_dir.iterdir()):
         if not sub.is_dir() or sub.name.startswith("."):
             continue
         manifest_path = sub / "manifest.json"
         if not manifest_path.is_file():
             continue
+
         name = sub.name
         if name in packages:
             continue
-        manifest_meta = json.loads(manifest_path.read_text(encoding="utf-8"))
-        entry_file = sub / manifest_meta.get("entry", f"{name}.kg")
+
+        try:
+            manifest_meta = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            manifest_meta = {}
+
+        entry_name = str(manifest_meta.get("entry") or f"{name}.kg")
+        entry_file = sub / entry_name
         digest = sha512_file(entry_file) if entry_file.is_file() else ""
-        version = manifest_meta.get("version", "0.1.0")
+        version = str(manifest_meta.get("version") or "0.1.0")
+        description = str(manifest_meta.get("description") or "")
+
+        if digest:
+            _sync_manifest_sha512(
+                manifest_path=manifest_path,
+                digest=digest,
+                version=version,
+                description=description,
+                entry=entry_name,
+                create_if_missing=False,
+            )
 
         old_pkg = old_packages.get(name, {})
-        history = list(old_pkg.get("history") or [])
         old_digest = str(old_pkg.get("sha512") or "").lower()
-        if old_digest and old_digest != digest and entry_file.is_file():
-            old_entry = _archive_package_copy(
-                pkgs_dir=pkgs_dir,
-                pkg_name=name,
-                version=str(old_pkg.get("version") or "0.1.0"),
-                digest=old_digest,
-                source_file=entry_file,
-                base_url=base_url,
+        old_version = str(old_pkg.get("version") or "0.1.0")
+        old_file = pkgs_dir / str(old_pkg.get("file") or f"{name}/{entry_name}")
+
+        new_entries = []
+        if old_digest and old_digest != digest:
+            arch_source = old_file if old_file.is_file() else entry_file
+            new_entries.append(
+                _archive_package_copy(
+                    pkgs_dir=pkgs_dir,
+                    pkg_name=name,
+                    version=old_version,
+                    digest=old_digest,
+                    source_file=arch_source,
+                    base_url=base_url,
+                )
             )
-            if old_entry and not any(h.get("sha512") == old_digest for h in history):
-                history.append(old_entry)
+
+        if entry_file.is_file() and digest:
+            new_entries.append(
+                _archive_package_copy(
+                    pkgs_dir=pkgs_dir,
+                    pkg_name=name,
+                    version=version,
+                    digest=digest,
+                    source_file=entry_file,
+                    base_url=base_url,
+                )
+            )
+
+        history = _merge_history(old_pkg.get("history") or [], new_entries, max_history=max_history)
+        rel_file = f"{name}/{entry_name}"
 
         packages[name] = {
             "name": name,
-            "file": f"{name}/{entry_file.name}",
+            "file": rel_file,
             "version": version,
-            "description": manifest_meta.get("description", ""),
+            "description": description,
             "sha512": digest,
             "size_bytes": entry_file.stat().st_size if entry_file.is_file() else 0,
-            "url": f"{base_url.rstrip('/')}/{name}/{entry_file.name}" if base_url else f"pkgs/{name}/{entry_file.name}",
+            "url": f"{base_url.rstrip('/')}/{rel_file}" if base_url else f"pkgs/{rel_file}",
             "history": history,
         }
+
+    # 3) manifest.json في الجذر لو موجود ومرتبط بحزمة
+    root_manifest = output_path.parent / "manifest.json"
+    if root_manifest.is_file():
+        try:
+            rmeta = json.loads(root_manifest.read_text(encoding="utf-8"))
+            rname = rmeta.get("name")
+            if rname and rname in packages:
+                _sync_manifest_sha512(
+                    manifest_path=root_manifest,
+                    digest=packages[rname]["sha512"],
+                    version=packages[rname]["version"],
+                    description=packages[rname]["description"],
+                    create_if_missing=False,
+                )
+        except Exception:
+            pass
 
     payload = {
         "schema": "kluol-index-v1",
@@ -193,10 +348,16 @@ def build_index(
 
 if __name__ == "__main__":
     repo_root = Path(__file__).resolve().parent
+    repo_slug = os.environ.get("GITHUB_REPOSITORY", DEFAULT_REPO)
+    karas_ver = os.environ.get("KARAS_VERSION", DEFAULT_KARAS_VERSION)
+    max_hist_env = os.environ.get("KLUOL_MAX_HISTORY", "").strip()
+    max_hist = int(max_hist_env) if max_hist_env.isdigit() else None
+
     data = build_index(
         pkgs_dir=repo_root / "pkgs",
         output_path=repo_root / "index.json",
-        karas_version="1.1.8",
-        base_url="https://raw.githubusercontent.com/2-2-gif/kluol-this-is-Not-all-of-name/main/pkgs",
+        karas_version=karas_ver,
+        base_url=f"https://raw.githubusercontent.com/{repo_slug}/main/pkgs",
+        max_history=max_hist,
     )
-    print(f"Synced {len(data['packages'])} package(s) with archives.")
+    print(f"Synced {len(data['packages'])} package(s) with SHA-512 manifests and archives.")
