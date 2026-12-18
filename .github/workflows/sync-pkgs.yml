@@ -4,11 +4,6 @@ on:
   push:
     branches:
       - main
-    paths:
-      - "pkgs/**"
-      - "watch_pkgs.py"
-      - "cli.py"
-      - ".github/workflows/sync_pkgs.yml"
   workflow_dispatch:
 
 concurrency:
@@ -22,7 +17,7 @@ jobs:
   sync-index:
     runs-on: ubuntu-latest
     steps:
-                  - name: Checkout repository (find ref or create main remote)
+      - name: Checkout repository (find ref or create main remote)
         shell: bash
         run: |
           set -e
@@ -56,7 +51,6 @@ jobs:
               git commit --allow-empty -m "chore(kluol): initialize main branch"
             fi
           fi
-
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -110,17 +104,22 @@ jobs:
           print(f"Verified {len(packages)} package SHA-512 digest(s).")
           '
 
-      - name: Commit and push updated index.json
+      - name: Commit and push updated index.json and archive
         run: |
+          set -e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          if git diff --quiet -- index.json; then
-            echo "index.json is already up to date."
+          git add index.json pkgs/.archive 2>/dev/null || git add index.json
+
+          if git diff --cached --quiet; then
+            echo "index.json and archive are already up to date."
             exit 0
           fi
 
-          git add index.json
-          git commit -m "chore(kluol): sync index.json with SHA-512"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          git commit -m "chore(kluol): sync index.json and archive packages with SHA-512"
+          git fetch origin main || true
+          if git show-ref --verify --quiet refs/remotes/origin/main; then
+            git rebase origin/main || true
+          fi
+          git push -u origin HEAD:main
