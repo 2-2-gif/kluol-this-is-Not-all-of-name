@@ -132,22 +132,46 @@ jobs:
           print(f"Verified {len(packages)} package(s) against index.json & manifest.json.")
           PY
 
-      - name: Commit and push updated index.json and archive
+            - name: Commit and push updated index.json, manifests, and archive
+        shell: bash
         run: |
           set -e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add index.json pkgs/.archive 2>/dev/null || git add index.json
+          git ls-files -m -- 'pkgs/*/manifest.json' 'manifest.json' | xargs -r git add 2>/dev/null || true
 
           if git diff --cached --quiet; then
-            echo "index.json and archive are already up to date."
+            echo "index.json, manifests, and archive are already up to date."
             exit 0
           fi
 
-          git commit -m "chore(kluol): sync index.json and archive packages with SHA-512"
-          git fetch origin main || true
-          if git show-ref --verify --quiet refs/remotes/origin/main; then
-            git rebase origin/main || true
-          fi
-          git push -u origin HEAD:main
+          git commit -m "chore(kluol): sync index.json, manifests, and archive with SHA-512"
+
+          for attempt in 1 2 3; do
+            git fetch --no-tags --prune origin main || true
+            if git show-ref --verify --quiet refs/remotes/origin/main; then
+              if ! git rebase origin/main; then
+                echo "Conflict detected during rebase (attempt ${attempt}); auto-resolving index/manifest/archive..."
+                git checkout --ours -- index.json manifest.json 2>/dev/null || true
+                git checkout --ours -- 'pkgs/**/manifest.json' 'pkgs/.archive/**' 2>/dev/null || true
+                git add index.json pkgs/.archive 2>/dev/null || true
+                git ls-files -m -- 'pkgs/*/manifest.json' 'manifest.json' | xargs -r git add 2>/dev/null || true
+                if ! git rebase --continue 2>/dev/null; then
+                  git rebase --abort || true
+                  git merge -s ours --no-edit origin/main || true
+                fi
+              fi
+            fi
+
+            if git push -u origin HEAD:main; then
+              echo "Pushed KLUOL sync successfully on attempt ${attempt}."
+              exit 0
+            fi
+            echo "Push rejected on attempt ${attempt}; retrying..."
+            sleep 2
+          done
+
+          echo "Failed to push after retries." >&2
+          exit 1
