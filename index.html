@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>فهرس مكتبات Karas (.kg)</title>
+  <title>Karas Package Index (.kg)</title>
   <style>
     body {
       margin: 0;
@@ -83,29 +83,29 @@
 </head>
 <body>
   <div class="container">
-    <h1>مكتبات Karas (.kg)</h1>
-    <p>الفهرس يبدأ فارغاً. أي مكتبة تُنشر هنا تصبح متاحة فوراً عبر <code>karas install &lt;name&gt;</code>.</p>
+    <h1>Karas Packages (.kg)</h1>
+    <p>The index starts empty. Any package published here becomes available immediately via <code>karas install &lt;name&gt;</code>.</p>
 
     <div class="box">
-      <h2>نشر مكتبة جديدة (.kg)</h2>
+      <h2>Publish a New Package (.kg)</h2>
       <form id="publishForm">
-        <label for="pkgName">اسم المكتبة (حروف إنجليزية وأرقام و _ أو -)</label>
-        <input id="pkgName" name="name" placeholder="مثال: waves" required />
+        <label for="pkgName">Package name (letters, numbers, _ or -)</label>
+        <input id="pkgName" name="name" placeholder="Example: waves" required />
 
-        <label for="pkgDesc">وصف مختصر للمشكلة التي تحلها</label>
-        <input id="pkgDesc" name="description" placeholder="مثال: دوال موجة إضافية للرسم" required />
+        <label for="pkgDesc">Short description of the problem it solves</label>
+        <input id="pkgDesc" name="description" placeholder="Example: Extra wave functions for plotting" required />
 
-        <label for="pkgCode">كود المكتبة بلغة Karas</label>
+        <label for="pkgCode">Karas library code</label>
         <textarea id="pkgCode" name="code" placeholder="def wave_shift(x, s):&#10;    return sin(x + s)" required></textarea>
 
-        <button type="submit">نشر المكتبة</button>
+        <button type="submit">Publish Package</button>
         <div id="statusMsg" class="msg"></div>
       </form>
     </div>
 
     <div class="box">
-      <h2>الفهرس الحالي (<code>/index.json</code>)</h2>
-      <div id="pkgList">جاري التحميل...</div>
+      <h2>Current Index (<code>/index.json</code>)</h2>
+      <div id="pkgList">Loading...</div>
     </div>
   </div>
 
@@ -119,7 +119,7 @@
         const names = Object.keys(pkgs);
 
         if (names.length === 0) {
-          listEl.innerHTML = "<p>الفهرس فارغ حالياً — لا توجد مكتبات منشورة بعد.</p>";
+          listEl.innerHTML = "<p>The index is currently empty — no packages published yet.</p>";
           return;
         }
 
@@ -128,13 +128,13 @@
           return `
             <div class="pkg-card">
               <strong>${name}</strong> — ${item.description || ""}<br/>
-              أمر التثبيت: <code>karas install ${name}</code><br/>
-              الرابط: <code>${item.url}</code>
+              Install command: <code>karas install ${name}</code><br/>
+              URL: <code>${item.url}</code>
             </div>
           `;
         }).join("");
       } catch (e) {
-        listEl.innerHTML = "<p>تعذر تحميل الفهرس.</p>";
+        listEl.innerHTML = "<p>Failed to load the index.</p>";
       }
     }
 
@@ -147,7 +147,7 @@
         code: document.getElementById("pkgCode").value
       };
 
-      msgEl.textContent = "جاري النشر...";
+      msgEl.textContent = "Publishing...";
       try {
         const res = await fetch("/api/publish", {
           method: "POST",
@@ -156,14 +156,14 @@
         });
         const result = await res.json();
         if (result.ok) {
-          msgEl.textContent = `تم النشر بنجاح! التثبيت عبر: ${result.install_command}`;
+          msgEl.textContent = `Published successfully! Install via: ${result.install_command}`;
           e.target.reset();
           loadIndex();
         } else {
-          msgEl.textContent = `خطأ: ${result.error}`;
+          msgEl.textContent = `Error: ${result.error}`;
         }
       } catch (err) {
-        msgEl.textContent = "حدث خطأ أثناء الاتصال بالسيرفر.";
+        msgEl.textContent = "Failed to connect to the server.";
       }
     });
 
