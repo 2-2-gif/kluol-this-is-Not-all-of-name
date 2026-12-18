@@ -22,11 +22,11 @@ jobs:
   sync-index:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository (with fallback)
+            - name: Checkout repository (with fallback)
         shell: bash
         run: |
           set -e
-          git init
+          git init -b main --object-format=sha256 || git init -b main
           git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
           git fetch --no-tags --prune origin "+refs/heads/*:refs/remotes/origin/*"
 
@@ -35,7 +35,11 @@ jobs:
             git checkout --detach "${TARGET_SHA}"
           else
             echo "Warning: commit ${TARGET_SHA} not found on remote; falling back to origin/main."
-            git checkout -B main "origin/main"
+            DEFAULT_REF="origin/main"
+            if ! git rev-parse --verify "$DEFAULT_REF" >/dev/null 2>&1; then
+              DEFAULT_REF="$(git for-each-ref --format='%(refname:short)' refs/remotes/origin | head -n 1)"
+            fi
+            git checkout -B main "$DEFAULT_REF"
           fi
 
       - name: Set up Python
