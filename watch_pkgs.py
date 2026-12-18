@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_REPO = "2-2-gif/kluol-this-is-Not-all-of-name"
-DEFAULT_KARAS_VERSION = "1.2.0"
+DEFAULT_KARAS_VERSION = "1.2.1"
 ARCHIVE_DIR_NAME = ".archive"
 
 
