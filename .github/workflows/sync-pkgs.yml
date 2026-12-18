@@ -25,8 +25,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
+
+      - name: Ensure ref exists or fallback to main
+        shell: bash
+        run: |
+          set -e
+          TARGET_SHA="${{ github.sha }}"
+          git fetch --no-tags --prune origin "+refs/heads/*:refs/remotes/origin/*"
+
+          if git cat-file -e "${TARGET_SHA}^{commit}" 2>/dev/null; then
+            git checkout --detach "${TARGET_SHA}"
+          else
+            echo "Warning: ref/commit ${TARGET_SHA} not found on remote; falling back to origin/main."
+            git checkout -B main "origin/main"
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -49,6 +62,35 @@ jobs:
               base_url=base_url,
           )
           print("Indexed packages:", len(data["packages"]))
+          '
+
+      - name: Verify SHA-512 digests in index.json
+        run: |
+          python -c '
+          import hashlib, json
+          from pathlib import Path
+
+          index_path = Path("index.json")
+          pkgs_dir = Path("pkgs")
+          data = json.loads(index_path.read_text(encoding="utf-8"))
+          packages = data.get("packages", {})
+
+          for name, meta in packages.items():
+              filename = meta["file"]
+              expected = str(meta["sha512"]).lower().strip()
+              file_path = pkgs_dir / filename
+              if not file_path.is_file():
+                  raise SystemExit(f"Missing package file for {name}: {file_path}")
+
+              h = hashlib.sha512()
+              with file_path.open("rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+              actual = h.hexdigest().lower()
+              if actual != expected:
+                  raise SystemExit(f"SHA-512 mismatch for {name}: expected {expected}, got {actual}")
+
+          print(f"Verified {len(packages)} package SHA-512 digest(s).")
           '
 
       - name: Commit and push updated index.json
