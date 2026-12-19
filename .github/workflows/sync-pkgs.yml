@@ -146,7 +146,7 @@ jobs:
           print("Indexed packages:", len(data["packages"]))
           '
 
-      - name: Verify SHA-512 against manifest.json and index.json (safe rollback)
+            - name: Verify SHA-512 against manifest.json and index.json (safe rollback)
         shell: bash
         run: |
           set -e
@@ -162,11 +162,12 @@ jobs:
           }
 
           python - <<'PY' || rollback_and_fail "index.json / manifest.json / SHA-512 check failed"
-          import hashlib, json, subprocess
+          import hashlib, json, re, subprocess
           from pathlib import Path
 
           pkgs_dir = Path("pkgs")
           index_path = Path("index.json")
+          SHA512_RE = re.compile(r"^[0-9a-f]{128}$")
 
           if not index_path.is_file():
               res = subprocess.run(["git", "show", "origin/main:index.json"], capture_output=True, text=True)
@@ -193,26 +194,41 @@ jobs:
               return h.hexdigest().lower()
 
           for name, meta in packages.items():
-              file_path = pkgs_dir / meta["file"]
+              if not isinstance(meta, dict):
+                  raise SystemExit(f"Invalid metadata entry for {name}")
+
+              file_rel = meta.get("file")
+              if not file_rel or not isinstance(file_rel, str):
+                  raise SystemExit(f"Missing file path for {name}")
+
+              file_path = (pkgs_dir / file_rel).resolve()
+              if pkgs_dir.resolve() not in file_path.parents:
+                  raise SystemExit(f"Invalid file path traversal for {name}: {file_rel}")
               if not file_path.is_file():
                   raise SystemExit(f"Missing package file: {file_path}")
 
               actual = sha512_file(file_path)
+
               index_sha = str(meta.get("sha512", "")).lower().strip()
-              if index_sha and actual != index_sha:
+              if not index_sha or not SHA512_RE.fullmatch(index_sha):
+                  raise SystemExit(f"Missing or invalid sha512 in index.json for {name}")
+              if actual != index_sha:
                   raise SystemExit(f"index.json SHA-512 mismatch for {name}")
 
               manifest_path = pkgs_dir / name / "manifest.json"
               if manifest_path.is_file():
                   manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
                   manifest_sha = str(manifest_data.get("sha512", "")).lower().strip()
-                  if manifest_sha and actual != manifest_sha:
+                  if not manifest_sha or not SHA512_RE.fullmatch(manifest_sha):
+                      raise SystemExit(f"Missing or invalid sha512 in manifest.json for {name}")
+                  if actual != manifest_sha:
                       raise SystemExit(f"manifest.json SHA-512 mismatch for {name}")
-                  if index_sha and manifest_sha and index_sha != manifest_sha:
+                  if index_sha != manifest_sha:
                       raise SystemExit(f"index.json vs manifest.json SHA-512 mismatch for {name}")
 
           print(f"Verified {len(packages)} package(s) cleanly.")
           PY
+
 
       - name: Commit and push updated package, index.json, manifests, and archive
         shell: bash
