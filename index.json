@@ -1,7 +1,7 @@
 {
   "schema": "kluol-index-v1",
   "karas_version": "1.2.4",
-  "generated_at": "2026-12-19T04:12:57.238960+00:00",
+  "generated_at": "2026-12-19T05:35:55.253165+00:00",
   "packages": {
     "solver": {
       "name": "solver",
