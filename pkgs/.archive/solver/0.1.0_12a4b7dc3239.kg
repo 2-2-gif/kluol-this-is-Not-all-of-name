@@ -1,0 +1,61 @@
+# KLUOL solver.kg - Linear equation solver for expressions of the form: LHS = RHS
+
+def split_eq(eq) {
+    parts = eq.split("=")
+    if len(parts) != 2 {
+        return ""
+    }
+    return "(" + parts[0].strip() + ") - (" + parts[1].strip() + ")"
+}
+
+def normalize_expr(expr) {
+    s = expr.replace(" ", "")
+    s = s.replace(")(", ")*(")
+    s = s.replace(")x", ")*x")
+    s = s.replace("x(", "x*(")
+    return s
+}
+
+def eval_at(expr, x) {
+    val = eval(expr)
+    return val
+}
+
+def solve_eq(eq) {
+    expr = split_eq(eq)
+    if expr == "" {
+        return "Invalid equation: expected LHS = RHS"
+    }
+
+    x = 0
+    f0 = eval_at(normalize_expr(expr), x)
+
+    x = 1
+    f1 = eval_at(normalize_expr(expr), x)
+
+    x = -1
+    fm1 = eval_at(normalize_expr(expr), x)
+
+    b = f0
+    a = f1 - f0
+
+    check_quad = (f1 + fm1) - (2 * f0)
+    if abs(check_quad) > 0.000001 {
+        return "Non-linear equation detected (solver supports linear LHS = RHS)"
+    }
+
+    if abs(a) < 0.000001 {
+        if abs(b) < 0.000001 {
+            return "Infinite solutions"
+        }
+        return "No solution"
+    }
+
+    return (0 - b) / a
+}
+
+def solve_print(eq) {
+    res = solve_eq(eq)
+    print(res)
+    return res
+}
