@@ -361,3 +361,55 @@ if __name__ == "__main__":
         max_history=max_hist,
     )
     print(f"Synced {len(data['packages'])} package(s) with SHA-512 manifests and archives.")
+def call_workflow_dispatch(
+    pkg_name: str,
+    code_text: str,
+    version: str = "1.0.0",
+    description: str = "",
+    repo_slug: str | None = None,
+    workflow_file: str = "sync_pkgs.yml",
+    token: str | None = None,
+    event_type: str = "publish",
+) -> dict:
+    """يبعت مكالمة (workflow_dispatch أو repository_dispatch) للـ yml."""
+    import base64
+    import urllib.request
+
+    slug = (repo_slug or os.environ.get("GITHUB_REPOSITORY") or DEFAULT_REPO).strip()
+    tok = (token or os.environ.get("GH_DISPATCH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+    if not tok:
+        raise RuntimeError("Missing GH_DISPATCH_TOKEN / GITHUB_TOKEN")
+
+    b64 = base64.b64encode(code_text.encode("utf-8")).decode("ascii")
+
+    if event_type == "standby":
+        url = f"https://api.github.com/repos/{slug}/dispatches"
+        payload = {
+            "event_type": "kluol_standby",
+            "client_payload": {"from": "watch_pkgs.py", "pkg_name": pkg_name},
+        }
+    else:
+        url = f"https://api.github.com/repos/{slug}/actions/workflows/{workflow_file}/dispatches"
+        payload = {
+            "ref": "main",
+            "inputs": {
+                "pkg_name": pkg_name,
+                "pkg_version": version,
+                "pkg_description": description,
+                "pkg_code_b64": b64,
+            },
+        }
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {tok}",
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "User-Agent": "kluol-watch-pkgs",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return {"status": resp.status, "url": url}
