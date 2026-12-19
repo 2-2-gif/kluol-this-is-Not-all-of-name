@@ -5,6 +5,25 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      pkg_name:
+        description: "Package name (letters, numbers, _, -)"
+        required: false
+        type: string
+      pkg_version:
+        description: "Package version"
+        required: false
+        default: "1.0.0"
+        type: string
+      pkg_description:
+        description: "Short description"
+        required: false
+        default: ""
+        type: string
+      pkg_code_b64:
+        description: "Base64-encoded .kg code"
+        required: false
+        type: string
 
 concurrency:
   group: sync-kluol-pkgs-${{ github.ref }}
@@ -57,6 +76,58 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Apply dispatched package if provided
+        if: github.event_name == 'workflow_dispatch' && inputs.pkg_name != ''
+        shell: bash
+        env:
+          INPUT_PKG_NAME: ${{ inputs.pkg_name }}
+          INPUT_PKG_VERSION: ${{ inputs.pkg_version }}
+          INPUT_PKG_DESC: ${{ inputs.pkg_description }}
+          INPUT_PKG_CODE_B64: ${{ inputs.pkg_code_b64 }}
+        run: |
+          set -e
+          python - <<'PY'
+          import base64
+          import os
+          import re
+          from pathlib import Path
+
+          name = os.environ.get("INPUT_PKG_NAME", "").strip()
+          version = (os.environ.get("INPUT_PKG_VERSION", "1.0.0").strip() or "1.0.0")
+          desc = os.environ.get("INPUT_PKG_DESC", "").strip()
+          code_b64 = os.environ.get("INPUT_PKG_CODE_B64", "").strip()
+
+          if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+              raise SystemExit("Invalid package name: use only letters, numbers, '_', or '-'")
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", version):
+              raise SystemExit("Invalid package version")
+          if not code_b64:
+              raise SystemExit("Missing pkg_code_b64")
+
+          raw_bytes = base64.b64decode(code_b64, validate=True)
+          if len(raw_bytes) == 0 or len(raw_bytes) > 200000:
+              raise SystemExit("Invalid package size (must be 1..200000 bytes)")
+
+          code = raw_bytes.decode("utf-8")
+          safe_desc = desc.replace("\r", " ").replace("\n", " ")
+          header = f"# description: {safe_desc}\n# version: {version}\n\n"
+
+          # Strip any leading metadata headers if the caller already included them
+          lines = code.splitlines()
+          while lines and re.match(r"^\s*#\s*(description|version)\s*:", lines[0], re.I):
+              lines.pop(0)
+          body = "\n".join(lines).lstrip()
+
+          pkgs_dir = Path("pkgs").resolve()
+          out = (pkgs_dir / f"{name}.kg").resolve()
+          if out.parent != pkgs_dir:
+              raise SystemExit("Invalid output path")
+
+          pkgs_dir.mkdir(parents=True, exist_ok=True)
+          out.write_text(header + body + ("\n" if body else ""), encoding="utf-8")
+          print(f"Wrote {out}")
+          PY
+
       - name: Generate index.json with SHA-512
         run: |
           python -c '
@@ -69,7 +140,7 @@ jobs:
           data = build_index(
               pkgs_dir=pkgs_dir,
               output_path=Path("index.json"),
-              karas_version="1.2.1",
+              karas_version="1.2.4",
               base_url=base_url,
           )
           print("Indexed packages:", len(data["packages"]))
@@ -143,22 +214,22 @@ jobs:
           print(f"Verified {len(packages)} package(s) cleanly.")
           PY
 
-      - name: Commit and push updated index.json, manifests, and archive
+      - name: Commit and push updated package, index.json, manifests, and archive
         shell: bash
         run: |
           set -e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add index.json pkgs/.archive 2>/dev/null || git add index.json
+          git add pkgs index.json 2>/dev/null || git add index.json
           git ls-files -m -- 'pkgs/*/manifest.json' 'manifest.json' | xargs -r git add 2>/dev/null || true
 
           if git diff --cached --quiet; then
-            echo "index.json, manifests, and archive are already up to date."
+            echo "Packages, index.json, manifests, and archive are already up to date."
             exit 0
           fi
 
-          git commit -m "chore(kluol): sync index.json, manifests, and archive with SHA-512"
+          git commit -m "chore(kluol): sync packages, index.json, manifests, and archive with SHA-512"
 
           for attempt in 1 2 3; do
             git fetch --no-tags --prune origin main || true
@@ -167,7 +238,7 @@ jobs:
                 echo "Conflict detected during rebase (attempt ${attempt}); auto-resolving index/manifest/archive..."
                 git checkout --ours -- index.json manifest.json 2>/dev/null || true
                 git checkout --ours -- 'pkgs/**/manifest.json' 'pkgs/.archive/**' 2>/dev/null || true
-                git add index.json pkgs/.archive 2>/dev/null || true
+                git add pkgs index.json 2>/dev/null || true
                 git ls-files -m -- 'pkgs/*/manifest.json' 'manifest.json' | xargs -r git add 2>/dev/null || true
                 if ! git rebase --continue 2>/dev/null; then
                   git rebase --abort || true
