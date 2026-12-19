@@ -32,6 +32,16 @@
       margin-bottom: 6px;
       font-weight: 600;
     }
+    .row {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 640px) {
+      .row {
+        grid-template-columns: 1fr;
+      }
+    }
     input, textarea {
       width: 100%;
       box-sizing: border-box;
@@ -44,10 +54,15 @@
       font-family: inherit;
     }
     textarea {
-      min-height: 150px;
+      min-height: 160px;
       direction: ltr;
       text-align: left;
       font-family: monospace;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
     }
     button {
       background: #00b8d9;
@@ -58,8 +73,13 @@
       font-weight: 700;
       cursor: pointer;
     }
+    button.secondary {
+      background: #262b36;
+      color: #f2f4f8;
+      border: 1px solid #3a4254;
+    }
     button:hover {
-      opacity: 0.9;
+      opacity: 0.92;
     }
     .pkg-card {
       border: 1px solid #262b36;
@@ -67,6 +87,7 @@
       padding: 12px 14px;
       margin-bottom: 10px;
       background: #12151b;
+      word-break: break-word;
     }
     code {
       background: #0b0d10;
@@ -76,94 +97,241 @@
       display: inline-block;
     }
     .msg {
-      margin-top: 10px;
+      margin-top: 12px;
       font-weight: 600;
+      line-height: 1.5;
+    }
+    .hint {
+      color: #9aa4b8;
+      font-size: 0.88rem;
+      margin-top: -8px;
+      margin-bottom: 14px;
     }
   </style>
 </head>
 <body>
   <div class="container">
-    <h1>Karas Packages (.kg)</h1>
-    <p>The index starts empty. Any package published here becomes available immediately via <code>karas install &lt;name&gt;</code>.</p>
+    <h1>KLUOL — Karas Packages (.kg)</h1>
+    <p>Static GitHub Pages index. Publishing dispatches <code>sync_pkgs.yml</code> to write <code>pkgs/&lt;name&gt;.kg</code>, compute SHA-512, archive history, and update <code>index.json</code>.</p>
 
     <div class="box">
-      <h2>Publish a New Package (.kg)</h2>
+      <h2>Publish a Package via GitHub Actions</h2>
       <form id="publishForm">
-        <label for="pkgName">Package name (letters, numbers, _ or -)</label>
-        <input id="pkgName" name="name" placeholder="Example: waves" required />
+        <div class="row">
+          <div>
+            <label for="pkgName">Package name (letters, numbers, _ or -)</label>
+            <input id="pkgName" name="name" pattern="[A-Za-z0-9_-]+" placeholder="Example: solver" required />
+          </div>
+          <div>
+            <label for="pkgVersion">Version</label>
+            <input id="pkgVersion" name="version" value="1.0.0" pattern="[A-Za-z0-9._-]+" required />
+          </div>
+        </div>
 
-        <label for="pkgDesc">Short description of the problem it solves</label>
-        <input id="pkgDesc" name="description" placeholder="Example: Extra wave functions for plotting" required />
+        <label for="pkgDesc">Short description</label>
+        <input id="pkgDesc" name="description" placeholder="Example: Algebraic equation solver for Karas" required />
 
-        <label for="pkgCode">Karas library code</label>
-        <textarea id="pkgCode" name="code" placeholder="def wave_shift(x, s):&#10;    return sin(x + s)" required></textarea>
+        <label for="pkgCode">Karas library code (.kg)</label>
+        <textarea id="pkgCode" name="code" placeholder="def solve_linear(a, b) { return -b / a }" required></textarea>
 
-        <button type="submit">Publish Package</button>
+        <label for="ghToken">Session GitHub Token (not stored in code or localStorage)</label>
+        <input id="ghToken" type="password" autocomplete="off" placeholder="Fine-grained PAT: Actions (R/W) + Contents (R/W)" />
+        <div class="hint">Leave empty to download <code>pkgs/&lt;name&gt;.kg</code> locally instead.</div>
+
+        <div class="actions">
+          <button type="submit">Dispatch to sync_pkgs.yml</button>
+          <button type="button" id="downloadBtn" class="secondary">Download .kg File</button>
+        </div>
         <div id="statusMsg" class="msg"></div>
       </form>
     </div>
 
     <div class="box">
-      <h2>Current Index (<code>/index.json</code>)</h2>
+      <h2>Current Index (<code>index.json</code>)</h2>
       <div id="pkgList">Loading...</div>
     </div>
   </div>
 
   <script>
+    const OWNER = "2-2-gif";
+    const REPO = "kluol-this-is-Not-all-of-name";
+    const BRANCH = "main";
+    const WORKFLOW_FILE = "sync_pkgs.yml";
+    const API_BASE = `https://api.github.com/repos/${OWNER}/${REPO}`;
+    const RAW_INDEX_URL = `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/index.json`;
+
+    function toBase64Utf8(text) {
+      const bytes = new TextEncoder().encode(text);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) {
+        bin += String.fromCharCode(bytes[i]);
+      }
+      return btoa(bin);
+    }
+
+    function buildKgContent(desc, version, code) {
+      const cleanDesc = desc.replace(/[\r\n]+/g, " ").trim();
+      const cleanVer = version.trim() || "1.0.0";
+      const stripped = code.replace(/^(?:\s*#\s*(?:description|version)\s*:.*\r?\n)+/i, "").trimStart();
+      return `# description: ${cleanDesc}\n# version: ${cleanVer}\n\n${stripped}\n`;
+    }
+
+    async function fetchIndexJson() {
+      const candidates = [`./index.json?t=${Date.now()}`, `${RAW_INDEX_URL}?t=${Date.now()}`];
+      for (const url of candidates) {
+        try {
+          const res = await fetch(url, { cache: "no-store" });
+          if (res.ok) {
+            return await res.json();
+          }
+        } catch (_) {}
+      }
+      throw new Error("Unable to fetch index.json");
+    }
+
     async function loadIndex() {
       const listEl = document.getElementById("pkgList");
       try {
-        const res = await fetch("/index.json", { cache: "no-store" });
-        const data = await res.json();
+        const data = await fetchIndexJson();
         const pkgs = data.packages || {};
-        const names = Object.keys(pkgs);
+        const names = Object.keys(pkgs).sort();
 
         if (names.length === 0) {
           listEl.innerHTML = "<p>The index is currently empty — no packages published yet.</p>";
           return;
         }
 
-        listEl.innerHTML = names.map(name => {
-          const item = pkgs[name];
+        listEl.innerHTML = names.map((name) => {
+          const item = pkgs[name] || {};
+          const shaShort = String(item.sha512 || "").slice(0, 16);
           return `
             <div class="pkg-card">
-              <strong>${name}</strong> — ${item.description || ""}<br/>
-              Install command: <code>karas install ${name}</code><br/>
-              URL: <code>${item.url}</code>
+              <strong>${name}</strong> (v${item.version || "?"}) — ${item.description || ""}<br/>
+              Install: <code>karas install ${name}</code><br/>
+              SHA-512: <code>${shaShort || "pending"}...</code><br/>
+              URL: <code>${item.url || ""}</code>
             </div>
           `;
         }).join("");
-      } catch (e) {
+      } catch (_) {
         listEl.innerHTML = "<p>Failed to load the index.</p>";
       }
     }
 
+    async function sendStandbySignal(token, pkgName) {
+      const res = await fetch(`${API_BASE}/dispatches`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          event_type: "kluol_standby",
+          client_payload: { source: "index.html", pkg_name: pkgName }
+        })
+      });
+      if (!res.ok && res.status !== 204) {
+        throw new Error(`Standby signal failed (HTTP ${res.status})`);
+      }
+    }
+
+    async function dispatchPackageWorkflow(token, { name, version, description, code }) {
+      const b64 = toBase64Utf8(code);
+      const res = await fetch(`${API_BASE}/actions/workflows/${WORKFLOW_FILE}/dispatches`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          ref: BRANCH,
+          inputs: {
+            pkg_name: name,
+            pkg_version: version,
+            pkg_description: description,
+            pkg_code_b64: b64
+          }
+        })
+      });
+      if (!res.ok && res.status !== 204) {
+        const errText = await res.text().catch(() => "");
+        throw new Error(`Workflow dispatch failed (HTTP ${res.status}) ${errText}`);
+      }
+    }
+
+    async function pollForPackage(name, targetVersion, msgEl) {
+      const maxAttempts = 18;
+      for (let i = 1; i <= maxAttempts; i++) {
+        await new Promise((r) => setTimeout(r, 5000));
+        try {
+          const data = await fetchIndexJson();
+          const pkg = (data.packages || {})[name];
+          if (pkg && (!targetVersion || pkg.version === targetVersion)) {
+            msgEl.innerHTML = `Published &amp; verified: <code>${name}</code> v${pkg.version}. Install via <code>karas install ${name}</code>.`;
+            await loadIndex();
+            return;
+          }
+        } catch (_) {}
+        msgEl.textContent = `Waiting for sync_pkgs.yml to update index.json (${i}/${maxAttempts})...`;
+      }
+      msgEl.innerHTML = `Dispatched. Check the <strong>Actions</strong> tab for <code>${WORKFLOW_FILE}</code>, then refresh.`;
+    }
+
+    function downloadKg(name, content) {
+      const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${name}.kg`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    document.getElementById("downloadBtn").addEventListener("click", () => {
+      const name = document.getElementById("pkgName").value.trim() || "package";
+      const version = document.getElementById("pkgVersion").value.trim() || "1.0.0";
+      const desc = document.getElementById("pkgDesc").value.trim();
+      const code = document.getElementById("pkgCode").value;
+      downloadKg(name, buildKgContent(desc, version, code));
+      document.getElementById("statusMsg").innerHTML = `Downloaded <code>${name}.kg</code>.`;
+    });
+
     document.getElementById("publishForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const msgEl = document.getElementById("statusMsg");
-      const payload = {
-        name: document.getElementById("pkgName").value.trim(),
-        description: document.getElementById("pkgDesc").value.trim(),
-        code: document.getElementById("pkgCode").value
-      };
+      const name = document.getElementById("pkgName").value.trim();
+      const version = document.getElementById("pkgVersion").value.trim() || "1.0.0";
+      const description = document.getElementById("pkgDesc").value.trim();
+      const code = document.getElementById("pkgCode").value;
+      const token = document.getElementById("ghToken").value.trim();
 
-      msgEl.textContent = "Publishing...";
+      if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+        msgEl.textContent = "Invalid package name. Use letters, numbers, '_' or '-'.";
+        return;
+      }
+
+      const content = buildKgContent(description, version, code);
+
+      if (!token) {
+        downloadKg(name, content);
+        msgEl.innerHTML = `No token provided — downloaded <code>${name}.kg</code>. Push to <code>pkgs/${name}.kg</code> on <code>main</code> to trigger <code>${WORKFLOW_FILE}</code>.`;
+        return;
+      }
+
       try {
-        const res = await fetch("/api/publish", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        });
-        const result = await res.json();
-        if (result.ok) {
-          msgEl.textContent = `Published successfully! Install via: ${result.install_command}`;
-          e.target.reset();
-          loadIndex();
-        } else {
-          msgEl.textContent = `Error: ${result.error}`;
-        }
+        msgEl.textContent = "Sending standby signal (kluol_standby) to sync_pkgs.yml...";
+        await sendStandbySignal(token, name).catch(() => {});
+
+        msgEl.textContent = `Dispatching ${name} v${version} to ${WORKFLOW_FILE}...`;
+        await dispatchPackageWorkflow(token, { name, version, description, code });
+
+        document.getElementById("ghToken").value = "";
+        msgEl.textContent = "Dispatched. Waiting for SHA-512 verification and index.json update...";
+        await pollForPackage(name, version, msgEl);
       } catch (err) {
-        msgEl.textContent = "Failed to connect to the server.";
+        msgEl.textContent = `Publish error: ${err.message || err}`;
       }
     });
 
