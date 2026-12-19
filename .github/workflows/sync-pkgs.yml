@@ -146,7 +146,7 @@ jobs:
           print("Indexed packages:", len(data["packages"]))
           '
 
-            - name: Verify SHA-512 against manifest.json and index.json (safe rollback)
+      - name: Verify SHA-512 against manifest.json and index.json (safe rollback)
         shell: bash
         run: |
           set -e
@@ -228,7 +228,6 @@ jobs:
 
           print(f"Verified {len(packages)} package(s) cleanly.")
           PY
-
 
       - name: Commit and push updated package, index.json, manifests, and archive
         shell: bash
