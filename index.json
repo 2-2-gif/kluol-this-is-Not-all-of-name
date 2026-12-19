@@ -1,6 +1,25 @@
 {
   "schema": "kluol-index-v1",
   "karas_version": "1.2.4",
-  "generated_at": "2026-12-19T02:11:46.719550+00:00",
-  "packages": {}
+  "generated_at": "2026-12-19T04:12:57.238960+00:00",
+  "packages": {
+    "solver": {
+      "name": "solver",
+      "file": "solver.kg",
+      "version": "0.1.0",
+      "description": "",
+      "sha512": "12a4b7dc3239e93ffc0dc20d9cd2c42d63651c0cb0d475b7fd7d733d8cf7f131a639b2f8f365bf2bfa0372c0e17919d953d82858778422c22e4bc3d3d3e34b11",
+      "size_bytes": 1200,
+      "url": "https://raw.githubusercontent.com/2-2-gif/kluol-this-is-Not-all-of-name/main/pkgs/solver.kg",
+      "history": [
+        {
+          "version": "0.1.0",
+          "sha512": "12a4b7dc3239e93ffc0dc20d9cd2c42d63651c0cb0d475b7fd7d733d8cf7f131a639b2f8f365bf2bfa0372c0e17919d953d82858778422c22e4bc3d3d3e34b11",
+          "file": ".archive/solver/0.1.0_12a4b7dc3239.kg",
+          "url": "https://raw.githubusercontent.com/2-2-gif/kluol-this-is-Not-all-of-name/main/pkgs/.archive/solver/0.1.0_12a4b7dc3239.kg",
+          "archived_at": "2026-12-19T04:12:57.238901+00:00"
+        }
+      ]
+    }
+  }
 }
